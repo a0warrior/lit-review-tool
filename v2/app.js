@@ -1,7 +1,7 @@
 // app.js
 //
 // The whole user interface: signing in, the reading list, the detail view,
-// the table view, the themes view, the add/edit form, search and filters,
+// the table view, the themes view, the search log, the add/edit form, search and filters,
 // and CSV and JSON export.
 // What the tool records is defined in fields.js, not here.
 //
@@ -37,6 +37,23 @@ import { importDoiIntoForm } from "./doi-import.js";
 import { buildApaSegments, apaSegmentsToText } from "./apa.js";
 import { groupArticlesByTag, renderThemesView } from "./themes.js";
 import { buildBackup, parseBackupText, importBackup, describeImportReport, BackupError } from "./backup.js";
+import { findDuplicateArticle, describeArticle } from "./duplicates.js";
+import { quotesToText, renderQuotesList, createQuotesEditor, fillQuotesEditor, readQuotesEditor } from "./quotes.js";
+import {
+  findRelatedArticles,
+  articlesPointingAt,
+  renderRelatedList,
+  createRelatedPicker,
+  fillRelatedPicker,
+  readRelatedPicker,
+} from "./related.js";
+import {
+  buildEntryForm,
+  fillEntryForm,
+  readEntryForm,
+  renderSearchLogList,
+  renderCriteria,
+} from "./search-log.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const FIELDS_BY_KEY = Object.fromEntries(ALL_FIELDS.map((field) => [field.key, field]));
@@ -61,6 +78,7 @@ const demoButton = document.getElementById("demo-button");
 const modeNotice = document.getElementById("mode-notice");
 
 const appSection = document.getElementById("app-section");
+const toolbar = document.querySelector(".toolbar");
 const searchInput = document.getElementById("search-input");
 const tagFilter = document.getElementById("tag-filter");
 const statusFilter = document.getElementById("status-filter");
@@ -70,6 +88,7 @@ const resultCount = document.getElementById("result-count");
 const listViewButton = document.getElementById("list-view-button");
 const tableViewButton = document.getElementById("table-view-button");
 const themesViewButton = document.getElementById("themes-view-button");
+const searchLogViewButton = document.getElementById("search-log-view-button");
 const exportButton = document.getElementById("export-button");
 const exportBackupButton = document.getElementById("export-backup-button");
 const importBackupButton = document.getElementById("import-backup-button");
@@ -85,6 +104,10 @@ const tableHead = document.getElementById("table-head");
 const tableBody = document.getElementById("table-body");
 const themesView = document.getElementById("themes-view");
 const themeGrid = document.getElementById("theme-grid");
+const searchLogView = document.getElementById("search-log-view");
+const criteriaCard = document.getElementById("criteria-card");
+const searchLogList = document.getElementById("search-log-list");
+const addSearchButton = document.getElementById("add-search-button");
 
 const articleDialog = document.getElementById("article-dialog");
 const articleForm = document.getElementById("article-form");
@@ -94,6 +117,14 @@ const deleteButton = document.getElementById("delete-button");
 const cancelButton = document.getElementById("cancel-button");
 const saveButton = document.getElementById("save-button");
 
+const searchDialog = document.getElementById("search-dialog");
+const searchForm = document.getElementById("search-form");
+const searchDialogTitle = document.getElementById("search-dialog-title");
+const searchDialogFields = document.getElementById("search-dialog-fields");
+const searchDeleteButton = document.getElementById("search-delete-button");
+const searchCancelButton = document.getElementById("search-cancel-button");
+const searchSaveButton = document.getElementById("search-save-button");
+
 // ---------- App state ----------
 
 const state = {
@@ -101,10 +132,14 @@ const state = {
   user: null,
   articles: [],
   themes: [], // theme notes: [{ id, tag, notes, updatedAt }]
+  searchLog: [], // [{ id, date, source, terms, limits, resultsCount, screenedCount, notes }]
+  criteria: null, // { inclusion, exclusion, updatedAt } or null
   selectedId: null,
   view: "list",
   editingId: null,
   deleteArmed: false,
+  editingSearchId: null,
+  searchDeleteArmed: false,
   contoursDrawn: false,
 };
 
@@ -127,6 +162,10 @@ function displayText(field, value) {
       return `${value} of 5`;
     case "date":
       return formatDate(value);
+    case "quotes":
+      return quotesToText(value);
+    case "articleLinks":
+      return ""; // ids mean nothing as text; the detail view and CSV look the titles up
     default:
       return String(value);
   }
@@ -275,6 +314,8 @@ async function handleAuthChange(user) {
   } else {
     state.articles = [];
     state.themes = [];
+    state.searchLog = [];
+    state.criteria = null;
     state.selectedId = null;
     passwordInput.value = "";
   }
@@ -282,13 +323,16 @@ async function handleAuthChange(user) {
 
 // ---------- Loading and filtering articles ----------
 
-// Loads the reading list and the theme notes. They are loaded separately so a
-// problem with one (for example, the Firestore rules for theme notes not yet
-// published) doesn't stop the other from showing.
+// Loads the reading list, the theme notes, the search log and the criteria. They
+// are loaded separately so a problem with one (for example, the new Firestore
+// rules not yet published) doesn't stop the others from showing.
 async function refreshArticles() {
-  const [articlesResult, themesResult] = await Promise.allSettled([
-    state.backend.loadArticles(state.user.uid),
-    state.backend.loadThemes(state.user.uid),
+  const uid = state.user.uid;
+  const [articlesResult, themesResult, searchLogResult, criteriaResult] = await Promise.allSettled([
+    state.backend.loadArticles(uid),
+    state.backend.loadThemes(uid),
+    state.backend.loadSearchLog(uid),
+    state.backend.loadCriteria(uid),
   ]);
 
   if (articlesResult.status === "fulfilled") {
@@ -298,13 +342,13 @@ async function refreshArticles() {
     showToast("Couldn't load your articles. Check your connection and the Firestore rules.", true);
   }
 
-  if (themesResult.status === "fulfilled") {
-    state.themes = themesResult.value;
-  } else {
-    state.themes = [];
-    if (articlesResult.status === "fulfilled") {
-      showToast("Couldn't load your theme notes. Have you published the new Firestore rules? See the README.", true);
-    }
+  state.themes = themesResult.status === "fulfilled" ? themesResult.value : [];
+  state.searchLog = searchLogResult.status === "fulfilled" ? searchLogResult.value : [];
+  state.criteria = criteriaResult.status === "fulfilled" ? criteriaResult.value : null;
+
+  const newPartsFailed = [themesResult, searchLogResult, criteriaResult].some((result) => result.status === "rejected");
+  if (newPartsFailed && articlesResult.status === "fulfilled") {
+    showToast("Couldn't load your theme notes or search log. Have you published the new Firestore rules? See the README.", true);
   }
   render();
 }
@@ -377,6 +421,7 @@ function render() {
   renderDetail();
   renderTable(visible);
   renderThemes(visible);
+  renderSearchLog();
 }
 
 function renderTagFilter() {
@@ -607,12 +652,17 @@ function renderDetail() {
     const list = createElement("dl", "detail-fields");
 
     fields.forEach((field) => {
-      const item = createElement("div", field.type === "textarea" ? "detail-item wide" : "detail-item");
+      const isWideField = field.type === "textarea" || field.type === "quotes" || field.type === "articleLinks";
+      const item = createElement("div", isWideField ? "detail-item wide" : "detail-item");
       const term = createElement("dt", null, field.label);
       if (field.newInV2) term.appendChild(createNewTag());
       item.appendChild(term);
 
-      const value = getFieldValue(article, field);
+      let value = getFieldValue(article, field);
+      // Related articles that were deleted are skipped quietly, so if none are
+      // left it counts as empty. Quotes with nothing in them do too.
+      if (field.type === "articleLinks" && findRelatedArticles(article, state.articles).length === 0) value = [];
+      if (field.type === "quotes" && quotesToText(value) === "") value = [];
       const definition = createElement("dd");
 
       if (isEmptyValue(value)) {
@@ -623,6 +673,12 @@ function renderDetail() {
       } else if (field.type === "doi" && extractDoi(value)) {
         const doi = extractDoi(value);
         definition.appendChild(createExternalLink(`https://doi.org/${doi}`, doi));
+      } else if (field.type === "quotes") {
+        definition.classList.add("rich");
+        definition.appendChild(renderQuotesList(value));
+      } else if (field.type === "articleLinks") {
+        definition.classList.add("rich");
+        definition.appendChild(renderRelatedList(findRelatedArticles(article, state.articles), openArticleInList));
       } else {
         definition.textContent = displayText(field, value);
       }
@@ -710,6 +766,7 @@ const VIEWS = {
   list: { panel: listView, button: listViewButton },
   table: { panel: tableView, button: tableViewButton },
   themes: { panel: themesView, button: themesViewButton },
+  searchLog: { panel: searchLogView, button: searchLogViewButton },
 };
 
 function setView(view) {
@@ -718,6 +775,10 @@ function setView(view) {
     parts.panel.hidden = name !== view;
     parts.button.setAttribute("aria-pressed", String(name === view));
   });
+  // The search box, filters and article count are about articles, so the
+  // search log (which has its own content) hides them.
+  toolbar.hidden = view === "searchLog";
+  resultCount.hidden = view === "searchLog";
 }
 
 // ---------- The add / edit form ----------
@@ -777,6 +838,17 @@ function createFormInput(field) {
     label.appendChild(document.createTextNode(field.label));
     if (field.newInV2) label.appendChild(createNewTag());
     wrapper.appendChild(label);
+    return wrapper;
+  }
+
+  if (field.type === "quotes" || field.type === "articleLinks") {
+    // These have several controls, so the label is a plain caption rather than tied to one input.
+    wrapper.classList.add("wide");
+    const caption = createElement("p", "field-caption", field.label);
+    if (field.newInV2) caption.appendChild(createNewTag());
+    wrapper.appendChild(caption);
+    wrapper.appendChild(field.type === "quotes" ? createQuotesEditor(field) : createRelatedPicker(field));
+    if (field.hint) wrapper.appendChild(createElement("p", "field-hint", field.hint));
     return wrapper;
   }
 
@@ -842,12 +914,27 @@ function clearDoiStatus() {
   }
 }
 
+// The quotes rows and the related-articles picker aren't ordinary inputs, so
+// they are filled separately. The picker lists every article except the one
+// being edited.
+function fillCustomControls(article) {
+  const otherArticles = state.articles.filter((other) => !article || other.id !== article.id);
+  ALL_FIELDS.forEach((field) => {
+    const control = dialogFields.querySelector(`[data-field-key="${field.key}"]`);
+    if (!control) return;
+    if (field.type === "quotes") fillQuotesEditor(control, article ? article[field.key] : []);
+    if (field.type === "articleLinks") fillRelatedPicker(control, otherArticles, article ? article[field.key] : []);
+  });
+}
+
 function fillForm(article) {
   articleForm.reset();
   clearDoiStatus();
+  fillCustomControls(article);
   if (!article) return;
 
   ALL_FIELDS.forEach((field) => {
+    if (field.type === "quotes" || field.type === "articleLinks") return; // filled by fillCustomControls
     const input = articleForm.elements[field.key];
     const value = getFieldValue(article, field);
     if (field.type === "checkbox") {
@@ -864,6 +951,14 @@ function fillForm(article) {
 function readForm() {
   const data = {};
   ALL_FIELDS.forEach((field) => {
+    if (field.type === "quotes") {
+      data[field.key] = readQuotesEditor(dialogFields.querySelector(`[data-field-key="${field.key}"]`));
+      return;
+    }
+    if (field.type === "articleLinks") {
+      data[field.key] = readRelatedPicker(dialogFields.querySelector(`[data-field-key="${field.key}"]`));
+      return;
+    }
     const input = articleForm.elements[field.key];
     switch (field.type) {
       case "checkbox":
@@ -908,8 +1003,25 @@ function openDialog(article) {
   (article ? articleForm.elements.authors : articleForm.elements.doi).focus();
 }
 
+// Before saving a NEW article, check whether it looks like one already in the
+// list. Returns true if it is fine to go on saving.
+async function confirmNotDuplicate(data) {
+  const duplicate = findDuplicateArticle(data, state.articles);
+  if (!duplicate) return true;
+  return askConfirm({
+    title: "This looks like a duplicate",
+    message: "You already have an article with the same DOI, or the same title and year:",
+    details: [describeArticle(duplicate)],
+    confirmLabel: "Save anyway",
+    cancelLabel: "Cancel",
+  });
+}
+
 async function handleSave(event) {
   event.preventDefault();
+
+  if (!state.editingId && !(await confirmNotDuplicate(readForm()))) return;
+
   saveButton.disabled = true;
   saveButton.textContent = "Saving";
 
@@ -947,6 +1059,23 @@ async function handleSave(event) {
   }
 }
 
+// Other articles may list the deleted one as related. Take it out of their
+// lists so no dangling id is left behind. This is tidying only: if one of these
+// saves fails, the article is still deleted, and the detail view skips ids it
+// can't find anyway.
+async function removeDeletedIdFromRelated(deletedId) {
+  for (const other of articlesPointingAt(deletedId, state.articles)) {
+    const { id, ...storedFields } = other;
+    const updated = { ...storedFields, relatedIds: other.relatedIds.filter((relatedId) => relatedId !== deletedId) };
+    try {
+      await state.backend.saveArticle(state.user.uid, id, updated);
+      other.relatedIds = updated.relatedIds;
+    } catch (error) {
+      // Left as is; see above.
+    }
+  }
+}
+
 async function handleDelete() {
   // First click arms the button; the second click deletes.
   if (!state.deleteArmed) {
@@ -958,8 +1087,10 @@ async function handleDelete() {
 
   deleteButton.disabled = true;
   try {
-    await state.backend.deleteArticle(state.user.uid, state.editingId);
-    state.articles = state.articles.filter((article) => article.id !== state.editingId);
+    const deletedId = state.editingId;
+    await state.backend.deleteArticle(state.user.uid, deletedId);
+    await removeDeletedIdFromRelated(deletedId);
+    state.articles = state.articles.filter((article) => article.id !== deletedId);
     articleDialog.close();
     render();
     showToast("Deleted");
@@ -993,6 +1124,10 @@ function exportCsv() {
       const value = getFieldValue(article, field);
       if (field.type === "tags") return csvCell((value || []).join("; "));
       if (field.type === "checkbox") return csvCell(value ? "Yes" : "No");
+      if (field.type === "quotes") return csvCell(quotesToText(value)); // all quotes in one cell
+      if (field.type === "articleLinks") {
+        return csvCell(findRelatedArticles(article, state.articles).map((other) => other.title || "Untitled").join("; "));
+      }
       return csvCell(isEmptyValue(value) ? "" : value);
     }).join(",")
   );
@@ -1003,10 +1138,101 @@ function exportCsv() {
   showToast("Exported as CSV");
 }
 
+// ---------- Search log (new in v2) ----------
+
+function renderSearchLog() {
+  renderCriteria(criteriaCard, state.criteria, { onSave: saveCriteriaFromView });
+  renderSearchLogList(searchLogList, state.searchLog, { onEdit: openSearchDialog });
+}
+
+async function saveCriteriaFromView(criteria) {
+  const data = { inclusion: criteria.inclusion, exclusion: criteria.exclusion, updatedAt: Date.now() };
+  await state.backend.saveCriteria(state.user.uid, data);
+  // Not redrawing here: that would rebuild the boxes while the person may be typing in the other one.
+  state.criteria = data;
+}
+
+function resetSearchDeleteButton() {
+  state.searchDeleteArmed = false;
+  searchDeleteButton.textContent = "Delete search";
+  searchDeleteButton.classList.remove("armed");
+}
+
+function openSearchDialog(entry) {
+  state.editingSearchId = entry ? entry.id : null;
+  searchDialogTitle.textContent = entry ? "Edit search" : "Add search";
+  searchDeleteButton.hidden = !entry;
+  resetSearchDeleteButton();
+  fillEntryForm(searchForm, entry);
+  searchDialog.showModal();
+  searchDialogFields.scrollTop = 0;
+  searchForm.elements.source.focus();
+}
+
+async function handleSearchSave(event) {
+  event.preventDefault();
+  const data = readEntryForm(searchForm);
+  if (!data) {
+    showToast("Enter at least a source or some search terms.", true);
+    return;
+  }
+
+  searchSaveButton.disabled = true;
+  searchSaveButton.textContent = "Saving";
+  try {
+    const existing = state.searchLog.find((entry) => entry.id === state.editingSearchId);
+    if (existing && existing.createdAt) data.createdAt = existing.createdAt;
+
+    const savedId = await state.backend.saveSearchLogEntry(state.user.uid, state.editingSearchId, data);
+    const savedEntry = { id: savedId, ...data };
+    if (existing) {
+      state.searchLog = state.searchLog.map((entry) => (entry.id === savedId ? savedEntry : entry));
+    } else {
+      state.searchLog.push(savedEntry);
+    }
+    searchDialog.close();
+    renderSearchLog();
+    showToast("Search saved");
+  } catch (error) {
+    showToast("Couldn't save the search. Check your connection and the Firestore rules.", true);
+  } finally {
+    searchSaveButton.disabled = false;
+    searchSaveButton.textContent = "Save search";
+  }
+}
+
+async function handleSearchDelete() {
+  // Same two-click delete as for articles.
+  if (!state.searchDeleteArmed) {
+    state.searchDeleteArmed = true;
+    searchDeleteButton.textContent = "Click again to delete";
+    searchDeleteButton.classList.add("armed");
+    return;
+  }
+
+  searchDeleteButton.disabled = true;
+  try {
+    await state.backend.deleteSearchLogEntry(state.user.uid, state.editingSearchId);
+    state.searchLog = state.searchLog.filter((entry) => entry.id !== state.editingSearchId);
+    searchDialog.close();
+    renderSearchLog();
+    showToast("Deleted");
+  } catch (error) {
+    showToast("Couldn't delete the search. Check your connection and try again.", true);
+  } finally {
+    searchDeleteButton.disabled = false;
+  }
+}
+
 // ---------- JSON backup (new in v2) ----------
 
 function exportBackupFile() {
-  const backup = buildBackup({ articles: state.articles, themes: state.themes });
+  const backup = buildBackup({
+    articles: state.articles,
+    themes: state.themes,
+    searchLog: state.searchLog,
+    criteria: state.criteria,
+  });
   const today = backup.exportedAt.slice(0, 10);
   downloadTextFile(`literature-review-backup-${today}.json`, "application/json", JSON.stringify(backup, null, 2));
   showToast("Backup downloaded");
@@ -1033,7 +1259,7 @@ async function handleBackupFileChosen() {
   const exportedOn = backup.exportedAt ? new Date(backup.exportedAt).toLocaleDateString() : "an unknown date";
   const wantsImport = await askConfirm({
     title: "Import this backup?",
-    message: `Made on ${exportedOn}. It has ${backup.articles.length} article(s) and ${backup.themes.length} theme note(s). Importing only adds: nothing you have now is deleted or changed, and articles that look like ones you already have are skipped.`,
+    message: `Made on ${exportedOn}. It has ${backup.articles.length} article(s), ${backup.themes.length} theme note(s) and ${backup.searchLog.length} search log entr${backup.searchLog.length === 1 ? "y" : "ies"}. Importing only adds: nothing you have now is deleted or changed, and articles that look like ones you already have are skipped.`,
     confirmLabel: "Import",
     cancelLabel: "Cancel",
   });
@@ -1044,7 +1270,12 @@ async function handleBackupFileChosen() {
     const report = await importBackup(backup, {
       backend: state.backend,
       uid: state.user.uid,
-      existing: { articles: state.articles, themes: state.themes },
+      existing: {
+        articles: state.articles,
+        themes: state.themes,
+        searchLog: state.searchLog,
+        criteria: state.criteria,
+      },
     });
     await refreshArticles();
     await askConfirm({
@@ -1094,6 +1325,12 @@ function wireEvents() {
   cancelButton.addEventListener("click", () => articleDialog.close());
   articleDialog.addEventListener("close", resetDeleteButton);
 
+  addSearchButton.addEventListener("click", () => openSearchDialog(null));
+  searchForm.addEventListener("submit", handleSearchSave);
+  searchDeleteButton.addEventListener("click", handleSearchDelete);
+  searchCancelButton.addEventListener("click", () => searchDialog.close());
+  searchDialog.addEventListener("close", resetSearchDeleteButton);
+
   window.addEventListener("resize", debounce(redrawContours, 200));
 }
 
@@ -1105,6 +1342,7 @@ async function start() {
   READING_STATUSES.forEach((status) => statusFilter.appendChild(new Option(status, status)));
 
   buildForm();
+  buildEntryForm(searchDialogFields);
   wireEvents();
   redrawContours();
 

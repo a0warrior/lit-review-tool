@@ -4,6 +4,8 @@
 // Each person's data lives under users/{their user id}/:
 //   articles/{article id}   the reading list
 //   themes/{theme id}       synthesis notes for each tag            (new in v2)
+//   searchLog/{entry id}    one document per literature search      (new in v2)
+//   settings/criteria       inclusion and exclusion criteria        (new in v2)
 // The security rules in firestore.rules make sure people can only reach their own.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
@@ -20,6 +22,7 @@ import {
   doc,
   getDocs,
   addDoc,
+  getDoc,
   setDoc,
   deleteDoc,
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -46,6 +49,18 @@ function themesCollection(uid) {
 
 function themeDocument(uid, themeId) {
   return doc(database, "users", uid, "themes", themeId);
+}
+
+function searchLogCollection(uid) {
+  return collection(database, "users", uid, "searchLog");
+}
+
+function searchLogDocument(uid, entryId) {
+  return doc(database, "users", uid, "searchLog", entryId);
+}
+
+function criteriaDocument(uid) {
+  return doc(database, "users", uid, "settings", "criteria");
 }
 
 // Calls the callback with the signed-in user ({ uid, email }) or null.
@@ -103,4 +118,38 @@ export async function loadThemes(uid) {
 // Saves the notes for one theme. The theme id is made from the tag (see themes.js).
 export async function saveTheme(uid, themeId, data) {
   await setDoc(themeDocument(uid, themeId), data);
+}
+
+// ---------- New in v2: search log ----------
+
+// Every search log entry for this user (in no particular order; the app sorts them).
+export async function loadSearchLog(uid) {
+  const snapshot = await getDocs(searchLogCollection(uid));
+  return snapshot.docs.map((entrySnapshot) => ({ id: entrySnapshot.id, ...entrySnapshot.data() }));
+}
+
+// Saves a search log entry. Pass null as entryId to create a new one. Returns its id.
+export async function saveSearchLogEntry(uid, entryId, data) {
+  if (entryId) {
+    await setDoc(searchLogDocument(uid, entryId), data);
+    return entryId;
+  }
+  const reference = await addDoc(searchLogCollection(uid), data);
+  return reference.id;
+}
+
+export async function deleteSearchLogEntry(uid, entryId) {
+  await deleteDoc(searchLogDocument(uid, entryId));
+}
+
+// ---------- New in v2: inclusion and exclusion criteria ----------
+
+// { inclusion, exclusion, updatedAt }, or null if nothing has been saved yet.
+export async function loadCriteria(uid) {
+  const snapshot = await getDoc(criteriaDocument(uid));
+  return snapshot.exists() ? snapshot.data() : null;
+}
+
+export async function saveCriteria(uid, data) {
+  await setDoc(criteriaDocument(uid), data);
 }

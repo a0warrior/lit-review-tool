@@ -26,12 +26,12 @@ async function expectNoSidewaysScroll(page, label) {
 }
 
 // Same check inside the add/edit dialog, which has its own scrolling body.
-async function expectDialogFits(page, label) {
-  const box = await page.locator("#article-dialog").boundingBox();
+async function expectDialogFits(page, label, dialogSelector = "#article-dialog", bodySelector = "#dialog-fields") {
+  const box = await page.locator(dialogSelector).boundingBox();
   const viewport = page.viewportSize();
   expect(box.x, `${label}: dialog starts off-screen`).toBeGreaterThanOrEqual(0);
   expect(box.x + box.width, `${label}: dialog runs off the right edge`).toBeLessThanOrEqual(viewport.width);
-  const innerOverflow = await page.locator("#dialog-fields").evaluate((element) => element.scrollWidth - element.clientWidth);
+  const innerOverflow = await page.locator(bodySelector).evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(innerOverflow, `${label}: form scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
@@ -104,6 +104,74 @@ for (const size of SIZES) {
       await page.locator(".doi-row").scrollIntoViewIfNeeded();
       await shot(page, size, "07-add-form-imported");
       await expectDialogFits(page, "imported add form");
+    });
+
+    test("round 2 screens: quotes, related, search log, duplicate warning", async ({ page }) => {
+      await signIn(page);
+      await addArticle(page, { authors: "Lovelace, A.", title: "Alpha study of coastal transects", year: 2019, doi: "10.1234/alpha" });
+      await addArticle(page, { authors: "Sartre, J.-P.", title: "Beta study with a rather long title that wraps", year: 2020 });
+
+      // An article with quotes, a PDF link and related articles.
+      await page.locator("#add-button").click();
+      await fillArticleForm(page, {
+        authors: "Smith, J.; Jones, K.",
+        title: "Gamma study",
+        year: 2022,
+        pdfLink: "https://onedrive.live.com/redir?resid=ABC123",
+      });
+      const addQuote = page.locator(".quotes-editor").getByRole("button", { name: "Add quote" });
+      await addQuote.click();
+      await page.locator(".quote-input-text").nth(0).fill("Transects were spaced at 10 m intervals along the shoreline.");
+      await page.locator(".quote-input-page").nth(0).fill("14");
+      await page.locator(".quote-input-comment").nth(0).fill("Use this in my methods discussion.");
+      await addQuote.click();
+      await page.locator(".quote-input-text").nth(1).fill("Results were stable across seasons.");
+      await page.locator(".related-option", { hasText: "Alpha study" }).locator("input").check();
+      await page.locator(".quotes-editor").scrollIntoViewIfNeeded();
+      await shot(page, size, "08-form-quotes-related");
+      await expectDialogFits(page, "form with quotes and related");
+      await page.locator("#save-button").click();
+      await expect(page.locator("#article-dialog")).toBeHidden();
+
+      await page.locator("#detail-pane .detail-item", { has: page.locator("dt", { hasText: /^Quotes/ }) }).scrollIntoViewIfNeeded();
+      await shot(page, size, "09-detail-quotes-related");
+      await expectNoSidewaysScroll(page, "detail with quotes");
+
+      // Duplicate warning
+      await page.locator("#add-button").click();
+      await fillArticleForm(page, { authors: "Other, O.", title: "Different words", doi: "10.1234/alpha" });
+      await page.locator("#save-button").click();
+      await expect(page.locator("#confirm-dialog")).toBeVisible();
+      await shot(page, size, "10-duplicate-warning");
+      await page.locator("#confirm-cancel-button").click();
+      await page.locator("#cancel-button").click();
+
+      // Search log
+      await page.locator("#search-log-view-button").click();
+      await page.locator("#criteria-inclusion").fill("Peer-reviewed; published 2015 or later; studies coastal areas.");
+      await page.locator("#criteria-exclusion").fill("Opinion pieces; not in English.");
+      await page.locator("#search-log-view .view-title").click();
+      for (const [date, source, terms] of [
+        ["2026-03-02", "Scopus", '"coastal erosion" AND (transect OR quadrat) AND monitoring'],
+        ["2026-02-10", "Google Scholar", "coastal transect sampling spacing"],
+      ]) {
+        await page.locator("#add-search-button").click();
+        await page.locator("#search-field-date").fill(date);
+        await page.locator("#search-field-source").fill(source);
+        await page.locator("#search-field-terms").fill(terms);
+        await page.locator("#search-field-limits").fill("2015 to 2025, English, peer-reviewed");
+        await page.locator("#search-field-resultsCount").fill("412");
+        await page.locator("#search-field-screenedCount").fill("60");
+        await page.locator("#search-field-notes").fill("Too broad. Try adding the word city.");
+        if (date === "2026-03-02") {
+          await shot(page, size, "11-search-entry-form");
+          await expectDialogFits(page, "search entry form", "#search-dialog", "#search-dialog-fields");
+        }
+        await page.locator("#search-save-button").click();
+      }
+      await expect(page.locator(".search-card")).toHaveCount(2);
+      await shot(page, size, "12-search-log");
+      await expectNoSidewaysScroll(page, "search log");
     });
   });
 }

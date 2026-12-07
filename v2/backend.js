@@ -9,6 +9,8 @@
 //   mode, watchSignIn, signIn, signUp, signOutUser,
 //   loadArticles, saveArticle, deleteArticle
 //   loadThemes, saveTheme                                  (new in v2)
+//   loadSearchLog, saveSearchLogEntry, deleteSearchLogEntry (new in v2)
+//   loadCriteria, saveCriteria                             (new in v2)
 
 import { isFirebaseConfigured } from "./firebase-config.js";
 

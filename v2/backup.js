@@ -5,6 +5,8 @@
 // Importing only ever ADDS. It never deletes or overwrites anything you already have:
 //   - an article that looks like one you already have is skipped (see duplicates.js)
 //   - theme notes are only added where you have no notes for that theme yet
+//   - a search that matches one already in your log is skipped
+//   - your criteria are only filled in if you haven't written any yet
 //
 // A backup file is treated as untrusted. Each article is rebuilt field by field
 // from the list in fields.js, with every value forced to the right type, so
@@ -14,6 +16,9 @@ import { ALL_FIELDS, TOOL_VERSION_LABEL } from "./fields.js";
 import { isEmptyValue } from "./helpers.js";
 import { findDuplicateArticle, describeArticle } from "./duplicates.js";
 import { themeIdForTag } from "./themes.js";
+import { cleanQuotes } from "./quotes.js";
+import { cleanRelatedIds } from "./related.js";
+import { cleanSearchEntry, cleanCriteria, searchEntryKey } from "./search-log.js";
 
 export const BACKUP_FORMAT_VERSION = 2;
 const BACKUP_APP_NAME = "literature-review-tool";
@@ -121,6 +126,10 @@ function coerceFieldValue(field, rawValue) {
       const text = cleanText(rawValue);
       return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
     }
+    case "quotes":
+      return cleanQuotes(rawValue);
+    case "articleLinks":
+      return cleanRelatedIds(rawValue);
     default:
       return cleanText(rawValue);
   }
@@ -147,7 +156,7 @@ export function cleanImportedArticle(rawArticle) {
 
 // backend            the same object the rest of the app uses
 // uid                whose data to add to
-// existing           { articles, themes } already loaded in the app
+// existing           { articles, themes, searchLog, criteria } already loaded in the app
 //
 // Returns a report of what happened. Never throws for a single bad item:
 // the item is counted under "failed" and the import carries on.
@@ -158,6 +167,10 @@ export async function importBackup(backup, { backend, uid, existing }) {
     articlesInvalid: 0,
     themesAdded: 0,
     themesSkipped: 0,
+    searchEntriesAdded: 0,
+    searchEntriesSkipped: 0,
+    criteriaImported: false,
+    criteriaSkipped: false,
     failed: 0,
     firstError: "",
     duplicateDescriptions: [],
@@ -169,7 +182,14 @@ export async function importBackup(backup, { backend, uid, existing }) {
   }
 
   // Articles. Each one added is also compared against later ones in the same file.
+  //
+  // Related-article links are ids from the file's own account, which mean nothing
+  // here. So articles are first saved without links, and "idMap" records which
+  // id in the file became which id here (an article skipped as a duplicate maps
+  // to the copy you already have). Then the links are translated and saved.
   const knownArticles = [...existing.articles];
+  const idMap = new Map();
+  const articlesWithLinks = [];
   for (const rawArticle of backup.articles) {
     const article = cleanImportedArticle(rawArticle);
     if (!article) {
@@ -177,10 +197,15 @@ export async function importBackup(backup, { backend, uid, existing }) {
       continue;
     }
 
+    const fileId = typeof rawArticle.id === "string" ? rawArticle.id : null;
+    const linkedIdsInFile = article.relatedIds;
+    article.relatedIds = [];
+
     const duplicate = findDuplicateArticle(article, knownArticles);
     if (duplicate) {
       report.articlesSkippedDuplicate += 1;
       report.duplicateDescriptions.push(describeArticle(article));
+      if (fileId) idMap.set(fileId, duplicate.id);
       continue;
     }
 
@@ -188,6 +213,20 @@ export async function importBackup(backup, { backend, uid, existing }) {
       const newId = await backend.saveArticle(uid, null, article);
       knownArticles.push({ id: newId, ...article });
       report.articlesAdded += 1;
+      if (fileId) idMap.set(fileId, newId);
+      if (linkedIdsInFile.length > 0) articlesWithLinks.push({ newId, article, linkedIdsInFile });
+    } catch (error) {
+      recordFailure(error);
+    }
+  }
+
+  // Second pass: translate the links. A link to an article that isn't in the
+  // file (or failed to import) is dropped.
+  for (const { newId, article, linkedIdsInFile } of articlesWithLinks) {
+    const translated = cleanRelatedIds(linkedIdsInFile.map((fileId) => idMap.get(fileId)).filter((id) => id && id !== newId));
+    if (translated.length === 0) continue;
+    try {
+      await backend.saveArticle(uid, newId, { ...article, relatedIds: translated });
     } catch (error) {
       recordFailure(error);
     }
@@ -215,6 +254,41 @@ export async function importBackup(backup, { backend, uid, existing }) {
     }
   }
 
+  // Search log. A search with the same day, source and terms is skipped.
+  const knownSearchKeys = new Set(existing.searchLog.map(searchEntryKey));
+  for (const rawEntry of backup.searchLog) {
+    const entry = cleanSearchEntry(rawEntry);
+    if (!entry) continue;
+    const key = searchEntryKey(entry);
+    if (knownSearchKeys.has(key)) {
+      report.searchEntriesSkipped += 1;
+      continue;
+    }
+    try {
+      await backend.saveSearchLogEntry(uid, null, entry);
+      knownSearchKeys.add(key);
+      report.searchEntriesAdded += 1;
+    } catch (error) {
+      recordFailure(error);
+    }
+  }
+
+  // Criteria. Only used if you have written none yet.
+  const incomingCriteria = cleanCriteria(backup.criteria);
+  if (incomingCriteria) {
+    const alreadyHasCriteria = existing.criteria && (!isEmptyValue(existing.criteria.inclusion) || !isEmptyValue(existing.criteria.exclusion));
+    if (alreadyHasCriteria) {
+      report.criteriaSkipped = true;
+    } else {
+      try {
+        await backend.saveCriteria(uid, { ...incomingCriteria, updatedAt: Date.now() });
+        report.criteriaImported = true;
+      } catch (error) {
+        recordFailure(error);
+      }
+    }
+  }
+
   return report;
 }
 
@@ -227,6 +301,10 @@ export function describeImportReport(report) {
   if (report.articlesInvalid > 0) lines.push(`Articles skipped because they had no title or were unreadable: ${report.articlesInvalid}`);
   lines.push(`Theme notes added: ${report.themesAdded}`);
   if (report.themesSkipped > 0) lines.push(`Theme notes skipped because you already have notes for that theme: ${report.themesSkipped}`);
+  lines.push(`Searches added to the search log: ${report.searchEntriesAdded}`);
+  if (report.searchEntriesSkipped > 0) lines.push(`Searches skipped because they are already in your log: ${report.searchEntriesSkipped}`);
+  if (report.criteriaImported) lines.push("Inclusion and exclusion criteria: added");
+  if (report.criteriaSkipped) lines.push("Inclusion and exclusion criteria: skipped, because you already have criteria written");
   if (report.failed > 0) lines.push(`Items that couldn't be saved: ${report.failed} (${report.firstError})`);
   return lines;
 }

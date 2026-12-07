@@ -12,6 +12,8 @@
 //   label        what the person sees
 //   type         text | textarea | number | url | date | select | tags | priority | checkbox
 //                doi (v2)  a text box with an "Import" button that looks the DOI up on Crossref
+//                quotes (v2)  a repeating list of { text, page, comment }, stored as an array
+//                articleLinks (v2)  a picker for other articles, stored as an array of their ids
 //   required     true if the form should not save without it
 //   options      the choices for a select field
 //   hint         small helper text under the input
@@ -25,6 +27,7 @@
 //                by v1 do not have the new fields, so this is how v2 reads them safely.
 //   searchable   set to false to keep the field out of the search box
 //   wide         true to make the field span both columns in the form
+//   linkText     for a url field, the words to show as the link in the detail view
 
 export const TOOL_VERSION_LABEL = "Version 2, revised design";
 
@@ -86,6 +89,16 @@ export const FIELD_GROUPS = [
       { key: "publication", label: "Publication / journal", type: "text" },
       { key: "publicationType", label: "Publication type", type: "select", options: PUBLICATION_TYPES },
       { key: "url", label: "URL", type: "url", placeholder: "https://" },
+      {
+        key: "pdfLink",
+        label: "Link to PDF (OneDrive or Drive)",
+        shortLabel: "PDF link",
+        type: "url",
+        newInV2: true,
+        linkText: "Open PDF",
+        placeholder: "https://",
+        hint: "A share link to your own copy. The tool only stores the link; it never uploads the file.",
+      },
       { key: "dateAccessed", label: "Date accessed", type: "date" },
     ],
   },
@@ -139,6 +152,33 @@ export const FIELD_GROUPS = [
     fields: [
       { key: "relevance", label: "Relevance to my research", type: "textarea" },
       { key: "questions", label: "Questions it raises", type: "textarea" },
+    ],
+  },
+  {
+    id: "quotes",
+    title: "Quotes and page notes",
+    fields: [
+      {
+        key: "quotes",
+        label: "Quotes",
+        type: "quotes",
+        newInV2: true,
+        hint: "Copy the words exactly, give the page number, and add your own comment on why the quote matters.",
+      },
+    ],
+  },
+  {
+    id: "related",
+    title: "Related articles",
+    fields: [
+      {
+        key: "relatedIds",
+        label: "Related to",
+        type: "articleLinks",
+        newInV2: true,
+        searchable: false,
+        hint: "Pick other articles in your list that this one connects to.",
+      },
     ],
   },
   {

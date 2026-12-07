@@ -20,6 +20,9 @@ feature got its own file, so `app.js` only wires things into the page.
 | `backup.js` | new | Build the JSON backup, validate and clean an imported file, import without deleting |
 | `duplicates.js` | new | Decide whether an article is probably one you already have |
 | `confirm-dialog.js` | new | A reusable question / message box |
+| `quotes.js` | new | Quotes: form rows, detail list, plain text, cleaning |
+| `related.js` | new | Related articles: picker, lookup, delete cleanup |
+| `search-log.js` | new | Search log: schema, entry form, cards, criteria card |
 | `firebase.js`, `local-backend.js`, `backend.js` | changed | New data functions, same signatures in both backends |
 | `index.html`, `style.css` | changed | Version text, new controls, "New in v2" styling |
 | `../firestore.rules` | changed | Owner-only rule now covers everything under `users/{userId}` |
@@ -31,7 +34,7 @@ feature got its own file, so `app.js` only wires things into the page.
 - **Reading v1 articles.** Old articles lack the new fields. `getFieldValue()` in `helpers.js`
   returns a field's `defaultValue` when the article has nothing saved (only `readingStatus`
   has one: "To read"). Everything that shows or filters a field goes through it. The completeness
-  count ("n of 27 fields filled") ignores fields that always have a value, so older articles don't
+  count ("n of 30 fields filled") ignores fields that always have a value, so older articles don't
   look more complete than they are.
 - **(unrequested) Saving no longer drops unknown fields.** `handleSave` starts from the stored
   article and lays the form on top. v1 replaced the whole document with only the form's fields.
@@ -108,8 +111,7 @@ feature got its own file, so `app.js` only wires things into the page.
 
 ### 5. Backup and import
 - `backup.js` `buildBackup()`: `{ app, formatVersion: 2, toolVersion, exportedAt, articles, themes, searchLog, criteria }`.
-  File name `literature-review-backup-YYYY-MM-DD.json`. (`searchLog` and `criteria` are empty until
-  Round 2.)
+  File name `literature-review-backup-YYYY-MM-DD.json`. (`searchLog` and `criteria` are filled from Round 2.)
 - Import: a file picker, then a "Import this backup?" confirmation, then the import, then a summary
   (added, skipped as duplicates, unreadable, theme notes added or skipped).
 - `parseBackupText()` checks it is JSON, an object, stamped `app: "literature-review-tool"`, has an
@@ -123,7 +125,7 @@ feature got its own file, so `app.js` only wires things into the page.
 - `duplicates.js`: two articles are the same if the normalized DOI matches (lowercase, `doi.org`
   prefix removed), or the normalized title (lowercase, no punctuation) and year match. If either
   article has no year, the title alone decides. The save-time warning that uses the same function is
-  part of Round 2.
+  feature 10, below.
 - `confirm-dialog.js` and a `<dialog id="confirm-dialog">` in `index.html` provide the boxes used above.
 
 ### Other changes in Round 1
@@ -137,7 +139,71 @@ feature got its own file, so `app.js` only wires things into the page.
 
 ## Round 2
 
-(to be added when Round 2 is built)
+### 6. Quotes and page notes
+- `fields.js`: new group "Quotes and page notes" with a `quotes` field of type `quotes`.
+- `quotes.js`: everything about quotes. `cleanQuotes()` forces any value into a list of
+  `{ text, page, comment }` and drops completely empty quotes. `createQuotesEditor()`, `fillQuotesEditor()` and
+  `readQuotesEditor()` are the add/remove rows in the form (rows are renumbered when one is removed).
+  `renderQuotesList()` is the detail view. `quotesToText()` gives one line per quote,
+  `"words" (p. 14) - comment`, joined with ` | `.
+- Stored as an array inside the article document (no new collection or rule).
+- CSV: all quotes go into one cell using `quotesToText()`. Search uses the same text, so quote
+  wording is searchable.
+- A page written as "p. 14" or "pp. 20-21" is shown as written; a bare "14" is shown as "p. 14".
+
+### 7. Search log
+- A fourth view in the toggle. `search-log.js` holds `SEARCH_LOG_FIELDS` (it plays the same part for the log that
+  `fields.js` plays for articles), the entry form helpers, cleaning, sorting and the card drawing.
+- Entries: `users/{uid}/searchLog/{id}` with date, source, terms, limits, resultsCount, screenedCount, notes.
+  Newest first (by date searched, then by when it was added). Edit and two-click delete work the way they do for
+  articles, in a new `<dialog id="search-dialog">`. Source and terms are required; the date starts as today.
+- Criteria: one document, `users/{uid}/settings/criteria`, with `inclusion`, `exclusion` and `updatedAt`.
+  Two boxes in the view, saved on blur only when changed, with the same Saved indicator as theme notes.
+- Backends: `loadSearchLog`, `saveSearchLogEntry`, `deleteSearchLogEntry`, `loadCriteria`, `saveCriteria`
+  in both `firebase.js` and `local-backend.js` (`getDoc` is newly imported in `firebase.js`).
+- This view hides the article search box, filters and count, since they don't apply to it.
+- `refreshArticles()` now loads articles, themes, search log and criteria separately. If any of the new three
+  fail, one toast points to the Firestore rules, and the articles still show.
+
+### 8. PDF link
+- `fields.js`: `pdfLink` (type `url`) "Link to PDF (OneDrive or Drive)", after URL in the Citation group.
+  New field option `linkText` makes the detail view show "Open PDF" instead of the address.
+- Only `isSafeUrl()` addresses (http or https) become links, and they open with `rel="noopener noreferrer"`.
+  Anything else is shown as plain text. There is no file input anywhere; nothing is uploaded.
+
+### 9. Related articles
+- `fields.js`: new group "Related articles" with `relatedIds` (type `articleLinks`, not searchable).
+- `related.js`: `createRelatedPicker()` and friends. A scrollable list of check boxes, one per other article
+  (not the article being edited), sorted by title, with a filter box that appears once there are six or more.
+  A multi-select `<select>` was not used because it needs Ctrl-click and is awkward on a phone.
+- The detail view lists related articles as buttons that open them. An id whose article no longer exists is
+  skipped quietly (`findRelatedArticles()`); if none are left it shows "Not filled in".
+- Deleting an article removes its id from the other articles that list it (`removeDeletedIdFromRelated()` in
+  `app.js`). It is best effort: if one of those saves fails, the delete still goes through and the skipping
+  above covers the leftover id.
+- The link is one way: if A lists B, B does not automatically list A.
+- CSV: related articles are written as their titles, separated by semicolons.
+
+### 10. Duplicate warning
+- `duplicates.js` (written in Round 1 for backup import) is now also used when saving a new article.
+  `handleSave()` calls `confirmNotDuplicate()` first. If there is a match it opens the confirm box naming the
+  existing article, with "Save anyway" and "Cancel". Cancel leaves the form open with what was typed.
+- Only new articles are checked. Editing an existing article never triggers the warning.
+- Matching rules are the ones listed under feature 5 above (DOI, or title plus year).
+
+### Backup, extended
+- `backup.js` now reads and writes quotes, related ids, search log entries and criteria.
+- Related links in a file are ids from the file's own account. On import, articles are first saved without
+  links, then the links are translated through a map from file ids to new ids (an article skipped as a
+  duplicate maps to your existing copy), and saved again. A link to something not in the file is dropped.
+- Search entries with the same day, source and terms as one you have are skipped. Criteria are only imported if you have
+  none written yet.
+
+### Other changes in Round 2
+- `style.css`: styles for all of the above; the view buttons stay on the right when the article count is hidden.
+- `README.md` (repository root): the Version 2 section and the Firestore rules step.
+- `firestore.rules` (changed in Round 1): `match /users/{userId}/{document=**}` already covers
+  `searchLog` and `settings/criteria`. No further rules change was needed.
 
 ## Why I made these changes (write this yourself)
 

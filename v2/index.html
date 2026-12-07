@@ -98,6 +98,7 @@
             <button type="button" id="list-view-button" aria-pressed="true">List</button>
             <button type="button" id="table-view-button" aria-pressed="false">Table</button>
             <button type="button" id="themes-view-button" aria-pressed="false">Themes<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
+            <button type="button" id="search-log-view-button" aria-pressed="false">Search log<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
           </div>
           <button type="button" class="button" id="export-button">Export CSV</button>
           <button type="button" class="button" id="export-backup-button">Export backup (JSON)<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
@@ -133,6 +134,20 @@
         <div class="theme-grid" id="theme-grid"></div>
       </div>
 
+      <!-- New in v2: a record of each literature search, and your inclusion/exclusion criteria -->
+      <div id="search-log-view" hidden>
+        <div class="view-intro">
+          <h2 class="view-title">Search log <span class="new-tag">New in v2</span></h2>
+          <p>Record each search you run, so you can describe your method and repeat it. Newest first.</p>
+        </div>
+        <section class="criteria-card" id="criteria-card" aria-label="Inclusion and exclusion criteria"></section>
+        <div class="log-header">
+          <h3>Searches</h3>
+          <button type="button" class="button primary" id="add-search-button">Add search</button>
+        </div>
+        <ul class="search-log-list" id="search-log-list"></ul>
+      </div>
+
     </section>
   </main>
 
@@ -148,6 +163,22 @@
         <span class="spacer"></span>
         <button type="button" class="button" id="cancel-button">Cancel</button>
         <button type="submit" class="button primary" id="save-button">Save article</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New in v2: add or edit one search log entry -->
+  <dialog id="search-dialog" aria-labelledby="search-dialog-title">
+    <form id="search-form" class="dialog-form">
+      <div class="dialog-header">
+        <h2 id="search-dialog-title">Add search</h2>
+      </div>
+      <div class="dialog-body" id="search-dialog-fields"></div>
+      <div class="dialog-footer">
+        <button type="button" class="button danger" id="search-delete-button" hidden>Delete search</button>
+        <span class="spacer"></span>
+        <button type="button" class="button" id="search-cancel-button">Cancel</button>
+        <button type="submit" class="button primary" id="search-save-button">Save search</button>
       </div>
     </form>
   </dialog>

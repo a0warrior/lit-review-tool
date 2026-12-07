@@ -18,6 +18,14 @@ function themesKey(uid) {
   return `litreview.previewThemes.${uid}`;
 }
 
+function searchLogKey(uid) {
+  return `litreview.previewSearchLog.${uid}`;
+}
+
+function criteriaKey(uid) {
+  return `litreview.previewCriteria.${uid}`;
+}
+
 function readJson(key, fallback) {
   try {
     const text = localStorage.getItem(key);
@@ -106,4 +114,45 @@ export async function saveTheme(uid, themeId, data) {
     themes.push({ id: themeId, ...data });
   }
   writeJson(themesKey(uid), themes);
+}
+
+// ---------- New in v2: search log ----------
+
+export async function loadSearchLog(uid) {
+  return readJson(searchLogKey(uid), []);
+}
+
+export async function saveSearchLogEntry(uid, entryId, data) {
+  const entries = readJson(searchLogKey(uid), []);
+
+  if (entryId) {
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index >= 0) {
+      entries[index] = { id: entryId, ...data };
+    } else {
+      entries.push({ id: entryId, ...data });
+    }
+    writeJson(searchLogKey(uid), entries);
+    return entryId;
+  }
+
+  const newId = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  entries.push({ id: newId, ...data });
+  writeJson(searchLogKey(uid), entries);
+  return newId;
+}
+
+export async function deleteSearchLogEntry(uid, entryId) {
+  const entries = readJson(searchLogKey(uid), []);
+  writeJson(searchLogKey(uid), entries.filter((entry) => entry.id !== entryId));
+}
+
+// ---------- New in v2: inclusion and exclusion criteria ----------
+
+export async function loadCriteria(uid) {
+  return readJson(criteriaKey(uid), null);
+}
+
+export async function saveCriteria(uid, data) {
+  writeJson(criteriaKey(uid), data);
 }
