@@ -1,0 +1,11 @@
+{
+  "name": "lit-review-tool-tests",
+  "private": true,
+  "description": "Playwright tests for the Literature Review Tool (v2). Not part of the site.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

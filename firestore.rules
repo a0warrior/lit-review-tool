@@ -1,10 +1,14 @@
 rules_version = '2';
 
-// Each signed-in person can read and write only their own articles.
+// Each signed-in person can read and write only their own data.
 // Paste this into Firebase console > Firestore Database > Rules, then Publish.
+//
+// Version 1 only used users/{userId}/articles. Version 2 adds more collections
+// under the same user (themes, searchLog, settings), so the rule now covers
+// everything below users/{userId}. It is still owner-only.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId}/articles/{articleId} {
+    match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
   }

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Literature Review Tool, Version 2, revised design</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&family=Public+Sans:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="signed-out">
+
+  <!-- The contour map. Full screen on the sign-in page, a banner once signed in. -->
+  <header class="masthead">
+    <svg class="contours" id="contours" aria-hidden="true"></svg>
+    <div class="masthead-inner">
+      <div class="brand">
+        <h1 class="brand-title">Literature Review Tool</h1>
+        <p class="brand-version" id="version-note">Version 2, revised design</p>
+      </div>
+      <div class="account" id="account" hidden>
+        <span class="account-email" id="account-email"></span>
+        <button type="button" class="button" id="sign-out-button">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- Sign in -->
+    <section class="login" id="login-section" aria-labelledby="login-title">
+      <div class="login-panel neatline">
+        <h1 id="login-title">Literature Review Tool</h1>
+        <p class="lede">Record, organize and critique the articles you read.</p>
+
+        <p class="notice" id="mode-notice" hidden></p>
+
+        <form id="login-form">
+          <div class="form-field">
+            <label for="username">Username</label>
+            <input type="text" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="form-field">
+            <label for="password">Password</label>
+            <input type="password" id="password" autocomplete="current-password" minlength="6" required>
+          </div>
+          <p class="form-error" id="login-error" role="alert"></p>
+          <div class="button-row">
+            <button type="submit" class="button primary" id="sign-in-button">Sign in</button>
+            <button type="button" class="button" id="create-account-button">Create account</button>
+          </div>
+        </form>
+
+        <div class="demo-block" id="demo-block">
+          <p>Just looking around? The demo account is shared, so anything you add there is visible to everyone who uses it.</p>
+          <button type="button" class="button" id="demo-button">Open the demo account</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- The reading list -->
+    <section class="workspace-section" id="app-section" hidden>
+
+      <div class="toolbar">
+        <div class="control grow">
+          <label for="search-input">Search</label>
+          <input type="search" id="search-input" placeholder="Title, author, method, notes">
+        </div>
+        <div class="control">
+          <label for="tag-filter">Tag</label>
+          <select id="tag-filter"><option value="">All tags</option></select>
+        </div>
+        <div class="control">
+          <label for="status-filter">Reading status <span class="new-tag">New in v2</span></label>
+          <select id="status-filter"><option value="">All statuses</option></select>
+        </div>
+        <div class="control">
+          <label for="sort-select">Sort by</label>
+          <select id="sort-select">
+            <option value="newest">Recently added</option>
+            <option value="year">Publication year</option>
+            <option value="priority">Priority</option>
+            <option value="title">Title</option>
+            <option value="authors">Authors</option>
+          </select>
+        </div>
+        <label class="check-control">
+          <input type="checkbox" id="reread-filter">
+          <span>Reread later only</span>
+        </label>
+      </div>
+
+      <div class="subbar">
+        <p class="count" id="result-count" aria-live="polite"></p>
+        <div class="subbar-actions">
+          <div class="segmented" role="group" aria-label="View">
+            <button type="button" id="list-view-button" aria-pressed="true">List</button>
+            <button type="button" id="table-view-button" aria-pressed="false">Table</button>
+            <button type="button" id="themes-view-button" aria-pressed="false">Themes<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
+          </div>
+          <button type="button" class="button" id="export-button">Export CSV</button>
+          <button type="button" class="button" id="export-backup-button">Export backup (JSON)<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
+          <button type="button" class="button" id="import-backup-button">Import backup<span class="new-dot" title="New in v2" aria-hidden="true"></span><span class="visually-hidden"> (new in v2)</span></button>
+          <input type="file" id="import-backup-input" accept=".json,application/json" hidden>
+          <button type="button" class="button primary" id="add-button">Add article</button>
+        </div>
+      </div>
+
+      <div class="workspace" id="list-view">
+        <nav class="list-column" aria-label="Articles">
+          <ul class="article-list" id="article-list"></ul>
+          <p class="list-empty" id="list-empty" hidden></p>
+        </nav>
+        <article class="detail neatline" id="detail-pane"></article>
+      </div>
+
+      <div id="table-view" hidden>
+        <div class="table-wrap">
+          <table class="evidence-table">
+            <thead><tr id="table-head"></tr></thead>
+            <tbody id="table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- New in v2: articles grouped by tag, with a notes box for each group -->
+      <div id="themes-view" hidden>
+        <div class="view-intro">
+          <h2 class="view-title">Themes <span class="new-tag">New in v2</span></h2>
+          <p>Your articles grouped by tag. An article appears under each of its tags. Use the notes box to draft what the articles in a theme agree and disagree on; notes save when you click out of the box.</p>
+        </div>
+        <div class="theme-grid" id="theme-grid"></div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- Add or edit an article -->
+  <dialog id="article-dialog" aria-labelledby="dialog-title">
+    <form id="article-form" class="dialog-form">
+      <div class="dialog-header">
+        <h2 id="dialog-title">Add article</h2>
+      </div>
+      <div class="dialog-body" id="dialog-fields"></div>
+      <div class="dialog-footer">
+        <button type="button" class="button danger" id="delete-button" hidden>Delete article</button>
+        <span class="spacer"></span>
+        <button type="button" class="button" id="cancel-button">Cancel</button>
+        <button type="submit" class="button primary" id="save-button">Save article</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- New in v2: a question or message box (used by DOI import, backup import and the duplicate warning) -->
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <form method="dialog" class="confirm-form">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-message"></p>
+      <ul class="confirm-details" id="confirm-details"></ul>
+      <div class="confirm-buttons">
+        <button type="submit" value="cancel" class="button" id="confirm-cancel-button">Cancel</button>
+        <button type="submit" value="confirm" class="button primary" id="confirm-ok-button">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
